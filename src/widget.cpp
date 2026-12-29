@@ -283,6 +283,8 @@ static_assert(RecoverHorizontalWidgetX(-50, 120, 100, 0, -1, 2) == 0);        //
 // this; 0 restores it. Only a window we shortened ourselves is ever restored.
 bool g_reserved;
 ULONGLONG g_columnAttempt = 0;
+constexpr UINT_PTR kRestoreColumnTimer = 4;
+bool g_compacting = false;
 // The freed strip shows the bare taskbar window, which is not the colour the taskbar's content is drawn
 // in (acrylic, or whatever a taskbar theme sets), so the column would sit on a visible band. While the
 // bottom place is used, the column is filled with the colour found just above it instead.
@@ -308,6 +310,10 @@ bool SampleBarColor(const RECT& bar, int screenTop, COLORREF& out) {
 }
 
 void ReserveBottom(int reserve) {
+    if (!reserve && g_compacting) {
+        KillTimer(g_wnd, kRestoreColumnTimer);
+        g_compacting = false;
+    }
     HWND bridge = g_taskbar && IsWindow(g_taskbar) ? FindWindowExW(g_taskbar, nullptr, kBridgeClass, nullptr) : nullptr;
     if (!bridge || (!reserve && !g_reserved)) { g_reserved = false; return; }
     RECT client{}, br{};
@@ -1737,7 +1743,10 @@ LRESULT CALLBACK WidgetProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
-            if (wp == kCardTimer) {
+            if (wp == kRestoreColumnTimer && g_compacting) {
+                ReserveBottom(0);
+                g_columnAttempt = GetTickCount64();
+            } else if (wp == kCardTimer) {
                 KillTimer(h, kCardTimer);
                 if (g_hoverItem != -1) ShowCard(h, g_hoverItem);
             } else if (wp == kMotionTimer) {
@@ -2117,7 +2126,7 @@ void SetMakeRoom(bool on) {
 }
 
 void SetVerticalPlace(VerticalPlace place) {
-    if (place != g_place && place == VerticalPlace::Auto && g_reserved) ReserveBottom(0);
+    if (place != g_place && (g_compacting || (place == VerticalPlace::Auto && g_reserved))) ReserveBottom(0);
     if (place != g_place) g_columnAttempt = 0;
     g_place = place;
     if (g_wnd) Reposition();
@@ -2391,6 +2400,7 @@ bool Reposition() {
         ReleaseSRWLockShared(&g_wbLock);
         using strip_place::ColumnSpot;
         bool bottom = g_place == widget::VerticalPlace::Bottom;
+        if (g_compacting) return true;
         if (g_place == widget::VerticalPlace::Auto && !g_rebar) {
             // Shortening the XAML host can shrink app buttons and move tray icons
             // into the old app range. Don't let that reflow undo its own reservation.
@@ -2407,15 +2417,16 @@ bool Reposition() {
                     const auto now = GetTickCount64();
                     const auto action = strip_place::ColumnReflow(now, g_columnAttempt, col.measuredAt);
                     if (action == strip_place::Reflow::Try) {
-                        // Give Explorer one chance to compact the app buttons. Restore
-                        // the full host immediately so the clock stays at the bottom.
+                        // Allow a layout pass before restoring the host. Back-to-back
+                        // resizes can be coalesced by Explorer, leaving the buttons large.
                         g_columnAttempt = now;
                         // Include the configured offset and any intervening strips.
                         // Leave at least half the host intact even for extreme offsets.
                         const int occupied = static_cast<int>(tr.top - bar.top) - top;
                         ReserveBottom(std::clamp(occupied, static_cast<int>(g_size.cy),
                                                  static_cast<int>(client.bottom / 2)));
-                        ReserveBottom(0);
+                        g_compacting = g_reserved && SetTimer(g_wnd, kRestoreColumnTimer, 50, nullptr);
+                        if (!g_compacting) ReserveBottom(0);
                     }
                     if (action != strip_place::Reflow::Fallback) {
                         if (Shown(g_wnd)) ShowWindow(g_wnd, SW_HIDE);
