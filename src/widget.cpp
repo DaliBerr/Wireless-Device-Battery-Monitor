@@ -2113,6 +2113,7 @@ void SetMakeRoom(bool on) {
 }
 
 void SetVerticalPlace(VerticalPlace place) {
+    if (place != g_place && place == VerticalPlace::Auto && g_reserved) ReserveBottom(0);
     g_place = place;
     if (g_wnd) Reposition();
 }
@@ -2383,8 +2384,25 @@ bool Reposition() {
         AcquireSRWLockShared(&g_wbLock);
         Column col = g_column;
         ReleaseSRWLockShared(&g_wbLock);
-        bool bottom = g_place == widget::VerticalPlace::Bottom && !g_rebar && g_size.cy > 0 &&
-                      g_size.cy < client.bottom / 2;
+        using strip_place::ColumnSpot;
+        bool bottom = g_place == widget::VerticalPlace::Bottom;
+        if (g_place == widget::VerticalPlace::Auto && !g_rebar) {
+            // Shortening the XAML host can shrink app buttons and move tray icons
+            // into the old app range. Don't let that reflow undo its own reservation.
+            if (g_reserved && g_lastW == g_size.cy) {
+                bottom = true;
+            } else if (col.bar == g_taskbar && col.measured && col.any) {
+                POINT first{ bar.left, col.top }, last{ bar.left, col.bottom };
+                ScreenToClient(g_taskbar, &first);
+                ScreenToClient(g_taskbar, &last);
+                const auto spot = strip_place::AutoColumn(top, g_size.cy, first.y, last.y, Px(2));
+                if (spot == ColumnSpot::Top) top = 0;
+                bottom = spot == ColumnSpot::ReserveBottom;
+            } else {
+                bottom = g_reserved;  // transient UIA failure during relayout
+            }
+        }
+        bottom = bottom && !g_rebar && g_size.cy > 0 && g_size.cy < client.bottom / 2;
         bool wasReserved = g_reserved;  // the content has had a pass to move up
         ReserveBottom(bottom ? g_size.cy : 0);
         COLORREF fill = 0;
@@ -2401,12 +2419,6 @@ bool Reposition() {
             top = client.bottom - g_size.cy;
         } else if (g_place == widget::VerticalPlace::Top) {
             top = 0;
-        } else if (g_place == widget::VerticalPlace::Auto && !g_rebar && col.bar == g_taskbar && col.measured &&
-                   col.any) {
-            POINT first{ bar.left, col.top }, last{ bar.left, col.bottom };
-            ScreenToClient(g_taskbar, &first);
-            ScreenToClient(g_taskbar, &last);
-            if (last.y > top && first.y < top + g_size.cy && g_size.cy + Px(2) <= first.y) top = 0;
         }
         int left = (int)std::max<LONG>(0, (client.right - g_size.cx) / 2);
         // Windows 10: shorten the task-button area when it would reach behind the column.

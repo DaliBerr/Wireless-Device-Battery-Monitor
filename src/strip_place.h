@@ -13,6 +13,15 @@
 
 namespace strip_place {
 
+// Primary vertical XAML taskbar, in client coordinates. Prefer the normal spot
+// above the tray, then the free end above Start. Never put the strip over apps
+// when both are occupied: the existing Bottom placement can make space instead.
+enum class ColumnSpot { AboveTray, Top, ReserveBottom };
+inline ColumnSpot AutoColumn(int top, int height, int first, int last, int gap) {
+    if (last <= top || first >= top + height) return ColumnSpot::AboveTray;
+    return height + gap <= first ? ColumnSpot::Top : ColumnSpot::ReserveBottom;
+}
+
 struct Rect {
     int left = 0, top = 0, right = 0, bottom = 0;
 };

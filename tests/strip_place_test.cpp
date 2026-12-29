@@ -46,6 +46,15 @@ static Taskbar Rtl() {
 }
 
 int main() {
+    // 48 x 1080 right edge: Start at y=0, last app ends at 715, tray begins at 780.
+    CHECK(AutoColumn(698, 80, 0, 715, 2) == ColumnSpot::ReserveBottom);
+    CHECK(AutoColumn(618, 80, 0, 671, 2) == ColumnSpot::ReserveBottom);  // larger occupied range
+    CHECK(AutoColumn(618, 80, 0, 610, 2) == ColumnSpot::AboveTray);      // free gap
+    CHECK(AutoColumn(698, 80, 0, 698, 2) == ColumnSpot::AboveTray);
+    CHECK(AutoColumn(698, 80, 82, 715, 2) == ColumnSpot::Top);
+    CHECK(AutoColumn(698, 80, 81, 715, 2) == ColumnSpot::ReserveBottom);
+    CHECK(AutoColumn(0, 80, 80, 715, 2) == ColumnSpot::AboveTray);
+
     Rect r;
     // Each spot on a horizontal left-to-right taskbar.
     {
