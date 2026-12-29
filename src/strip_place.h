@@ -22,6 +22,16 @@ inline ColumnSpot AutoColumn(int top, int height, int first, int last, int gap) 
     return height + gap <= first ? ColumnSpot::Top : ColumnSpot::ReserveBottom;
 }
 
+// Explorer can keep compact buttons after a layout pass at the available height.
+// Wait for a new UIA sample, not the old bounds from before the resize. If compact
+// buttons are disabled or still don't fit, fall back once instead of oscillating.
+enum class Reflow { Try, Wait, Fallback };
+inline Reflow ColumnReflow(unsigned long long now, unsigned long long attempted, unsigned long long measured) {
+    if (!attempted || now - attempted >= 30000) return Reflow::Try;
+    if (now - attempted < 3000 && measured < attempted + 200) return Reflow::Wait;
+    return Reflow::Fallback;
+}
+
 struct Rect {
     int left = 0, top = 0, right = 0, bottom = 0;
 };

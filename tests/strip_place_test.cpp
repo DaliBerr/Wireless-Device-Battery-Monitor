@@ -46,6 +46,14 @@ static Taskbar Rtl() {
 }
 
 int main() {
+    CHECK(ColumnReflow(1000, 0, 800) == Reflow::Try);
+    CHECK(ColumnReflow(2000, 1000, 900) == Reflow::Wait);
+    CHECK(ColumnReflow(2000, 1000, 1100) == Reflow::Wait);
+    CHECK(ColumnReflow(2000, 1000, 1500) == Reflow::Fallback);
+    CHECK(ColumnReflow(4000, 1000, 900) == Reflow::Fallback);
+    CHECK(ColumnReflow(30999, 1000, 30000) == Reflow::Fallback);
+    CHECK(ColumnReflow(31000, 1000, 30000) == Reflow::Try);
+
     // 48 x 1080 right edge: Start at y=0, last app ends at 715, tray begins at 780.
     CHECK(AutoColumn(698, 80, 0, 715, 2) == ColumnSpot::ReserveBottom);
     CHECK(AutoColumn(618, 80, 0, 671, 2) == ColumnSpot::ReserveBottom);  // larger occupied range

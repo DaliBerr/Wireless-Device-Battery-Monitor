@@ -282,6 +282,7 @@ static_assert(RecoverHorizontalWidgetX(-50, 120, 100, 0, -1, 2) == 0);        //
 // Explorer gives the window its full height back on its own layout passes, so Reposition() re-applies
 // this; 0 restores it. Only a window we shortened ourselves is ever restored.
 bool g_reserved;
+ULONGLONG g_columnAttempt = 0;
 // The freed strip shows the bare taskbar window, which is not the colour the taskbar's content is drawn
 // in (acrylic, or whatever a taskbar theme sets), so the column would sit on a visible band. While the
 // bottom place is used, the column is filled with the colour found just above it instead.
@@ -495,6 +496,7 @@ bool IsXamlTaskbar(HWND bar) {
 // take above the notification area. The task list is centred and grows towards the tray, and being XAML
 // it cannot be shortened like Windows 10's ReBarWindow32, so the column has to step out of its way.
 struct Column {
+    ULONGLONG measuredAt = 0;
     HWND bar = nullptr;
     bool measured = false;  // UI Automation answered for this taskbar
     bool any = false;       // at least one button found
@@ -509,6 +511,7 @@ bool IsVerticalBar(HWND bar) {
 
 Column MeasureColumn(IUIAutomation* uia, HWND bar) {
     Column c;
+    c.measuredAt = GetTickCount64();
     c.bar = bar;
     RECT br{}, tr{};
     HWND tray = FindWindowExW(bar, nullptr, L"TrayNotifyWnd", nullptr);
@@ -1947,6 +1950,7 @@ void Destroy() {
     }
     g_rebar = nullptr;
     ReserveBottom(0);  // give the taskbar its full height back
+    g_columnAttempt = 0;
     g_fill = false;
     for (auto& m : g_mirrors) DestroyMirror(m);
     g_mirrors.clear();
@@ -2114,6 +2118,7 @@ void SetMakeRoom(bool on) {
 
 void SetVerticalPlace(VerticalPlace place) {
     if (place != g_place && place == VerticalPlace::Auto && g_reserved) ReserveBottom(0);
+    if (place != g_place) g_columnAttempt = 0;
     g_place = place;
     if (g_wnd) Reposition();
 }
@@ -2398,6 +2403,25 @@ bool Reposition() {
                 const auto spot = strip_place::AutoColumn(top, g_size.cy, first.y, last.y, Px(2));
                 if (spot == ColumnSpot::Top) top = 0;
                 bottom = spot == ColumnSpot::ReserveBottom;
+                if (bottom && !g_reserved && g_size.cy > 0 && g_size.cy < client.bottom / 2) {
+                    const auto now = GetTickCount64();
+                    const auto action = strip_place::ColumnReflow(now, g_columnAttempt, col.measuredAt);
+                    if (action == strip_place::Reflow::Try) {
+                        // Give Explorer one chance to compact the app buttons. Restore
+                        // the full host immediately so the clock stays at the bottom.
+                        g_columnAttempt = now;
+                        // Include the configured offset and any intervening strips.
+                        // Leave at least half the host intact even for extreme offsets.
+                        const int occupied = static_cast<int>(tr.top - bar.top) - top;
+                        ReserveBottom(std::clamp(occupied, static_cast<int>(g_size.cy),
+                                                 static_cast<int>(client.bottom / 2)));
+                        ReserveBottom(0);
+                    }
+                    if (action != strip_place::Reflow::Fallback) {
+                        if (Shown(g_wnd)) ShowWindow(g_wnd, SW_HIDE);
+                        return true;
+                    }
+                }
             } else {
                 bottom = g_reserved;  // transient UIA failure during relayout
             }
